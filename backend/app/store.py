@@ -38,10 +38,14 @@ class Store:
             try:
                 yield
                 _db, _cache = _txn_ctx.get()
+                # A nested operation may load modules that were never seeded (for
+                # example damage delegations in an older database).  Upserting keeps
+                # the whole edit atomic instead of silently dropping those rows.
                 for name in list(_cache.keys()):
                     _db.execute(
-                        "UPDATE modules SET records=? WHERE name=?",
-                        (json.dumps(_cache[name], ensure_ascii=False), name),
+                        "INSERT INTO modules(name, records) VALUES (?,?) "
+                        "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                        (name, json.dumps(_cache[name], ensure_ascii=False)),
                     )
             finally:
                 _txn_ctx.reset(token)

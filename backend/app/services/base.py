@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.context import actor_from
 from app.store import store
 
 
@@ -15,6 +16,8 @@ class BaseModuleService:
     ACTION_RULES: dict[str, str] = {}
     NEGATIVE_ACTIONS: list[str] = []
     ACTION_HOLD = None
+    # 需要明确经办人的动作；带货损代办语义的动作必须能追溯是谁办的。
+    ACTOR_REQUIRED_ACTIONS: list[str] = []
 
     def list_entries(self, *, filters=None, keyword=None, status=None, page=1, size=20):
         rows = list(store.rows(self.MODULE))
@@ -37,10 +40,24 @@ class BaseModuleService:
             missing = [f for f in self.REQUIRED_FIELDS if values.get(f) is None or str(values.get(f)).strip() == ""]
             if missing:
                 return None, missing
+            actor = actor_from(values)
             err = self._validate_business(values)
             if err:
                 return None, [err]
+            err = self._validate_actor_for_create(values, actor)
+            if err:
+                return None, [err]
             return self._create_entry(values)
+
+    def create_entry_as(self, values, actor=None):
+        """显式指定经办人的登记入口，供服务和测试使用。"""
+        from app.context import current_actor
+
+        token = current_actor.set(actor)
+        try:
+            return self.create_entry(values)
+        finally:
+            current_actor.reset(token)
 
     def _validate_business(self, values):
         return None
@@ -70,6 +87,16 @@ class BaseModuleService:
             self._cross_module_side_effect(result, action)
         return result, msg
 
+    def run_action_as(self, entry_id, action, actor=None):
+        """显式指定经办人的动作入口，供服务和测试使用。"""
+        from app.context import current_actor
+
+        token = current_actor.set(actor)
+        try:
+            return self.run_action(entry_id, action)
+        finally:
+            current_actor.reset(token)
+
     def _run_action(self, entry_id, action):
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
@@ -77,6 +104,9 @@ class BaseModuleService:
         target = self.ACTION_RULES.get(action)
         if target is None:
             return None, f"动作「{action}」不属于{self.MODULE}可执行范围"
+        actor = actor_from()
+        if action in self.ACTOR_REQUIRED_ACTIONS and not actor:
+            return None, f"动作「{action}」必须由明确经办人办理"
         hold = self.ACTION_HOLD
         if hold and action == hold['action']:
             f = hold['match_field']
@@ -84,13 +114,26 @@ class BaseModuleService:
                 return None, f"缺少{f}，无法核验"
             if any(r.get(f) == entry[f] and r['status'] == hold['source_status'] for r in store.rows(hold['source'])):
                 return None, hold['message']
-        err = self._pre_action_check(entry, action)
+        err = self._pre_action_check(entry, action) or self._actor_pre_check(entry, action, actor)
         if err:
             return None, err
         entry["status"] = target
         entry["pending"] = target not in ("已确认", self.STATUS_ORDER[-1])
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
+        self._on_action_applied(entry, action, actor)
         return entry, f"{self.ENTITY}已{action}"
+
+    def _actor_pre_check(self, entry, action, actor):
+        """子类可重写：基于经办人的按运单、按办理动作的权限判定。"""
+        return None
+
+    def _validate_actor_for_create(self, values, actor):
+        """子类可重写：登记时也要按经办人校验授权范围。"""
+        return None
+
+    def _on_action_applied(self, entry, action, actor):
+        """子类可重写：动作生效后的同事务内处理（审计、归属等）。"""
+        pass
 
     def _pre_action_check(self, entry, action):
         return None

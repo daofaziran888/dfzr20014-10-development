@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services import damage_rules
 from app.services.base import BaseModuleService
 from app.store import store
 
@@ -17,6 +18,17 @@ class SettlementService(BaseModuleService):
     STATUS_ORDER = ["草稿", "待确认", "已确认", "已撤回"]
     ACTION_RULES = {"生成结算": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"}
     NEGATIVE_ACTIONS = ["撤回记录"]
+
+    def _actor_pre_check(
+        self, entry: dict[str, Any], action: str, actor: str | None
+    ) -> str | None:
+        """随单凭证不能直接批准付款：质检员的代办授权不含结算审批。"""
+        if action == "生成结算" and actor and damage_rules.is_delegate(actor):
+            return (
+                f"经办人{actor}仅有货损核验代办权限，"
+                "不能凭随单凭证批准付款或生成结算"
+            )
+        return None
 
     def compute_settlement(self, carrier_name: str, period: str) -> dict[str, Any] | None:
         """按承运商和结算周期汇总运单，乘以合同单价计算运费总额。"""

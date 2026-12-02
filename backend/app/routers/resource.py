@@ -5,9 +5,10 @@ import csv
 import io
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
+from app.context import current_actor, current_action_values, header_actor, strip_actor
 from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
 from app.services import service_for
 
@@ -83,16 +84,39 @@ def get_entry(module: str, entry_id: int) -> dict[str, Any]:
 
 
 @router.post("/{module}", response_model=ActionResult)
-def create_entry(module: str, payload: EntryPayload) -> ActionResult:
+def create_entry(
+    module: str, payload: EntryPayload, x_actor: str | None = Header(default=None)
+) -> ActionResult:
     service = require_service(module)
-    entry, missing = service.create_entry(payload.values)
+    operator = header_actor(x_actor) or payload.actor
+    token = current_actor.set(operator)
+    try:
+        values = strip_actor(dict(payload.values))
+        if operator and not values.get("经办人"):
+            values["经办人"] = operator
+        entry, missing = service.create_entry(values)
+    finally:
+        current_actor.reset(token)
     if missing:
         return ActionResult(ok=False, message=f"缺少必填字段：{'、'.join(missing)}")
     return ActionResult(ok=True, message=f"{service.ENTITY}已登记", entry=entry)
 
 
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
-def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
+def run_action(
+    module: str,
+    entry_id: int,
+    payload: ActionPayload,
+    x_actor: str | None = Header(default=None),
+) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    token = current_actor.set(header_actor(x_actor) or payload.actor)
+    values_token = current_action_values.set(
+        {"remark": payload.remark} if payload.remark is not None else {}
+    )
+    try:
+        entry, message = service.run_action(entry_id, payload.action.strip())
+    finally:
+        current_action_values.reset(values_token)
+        current_actor.reset(token)
     return ActionResult(ok=entry is not None, message=message, entry=entry)

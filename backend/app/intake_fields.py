@@ -653,6 +653,66 @@ class UrgeInput(Intake):
     )
 
 
+class DamageDelegationInput(Intake):
+    '货主把指定运单受损件和签收异议的核验权限委托给一位质检员。'
+    field_1: str = Field(
+        alias='关联运单',
+        min_length=1,
+    )
+    field_2: str = Field(
+        alias='委托人',
+        min_length=1,
+    )
+    field_3: str = Field(
+        alias='质检员',
+        min_length=1,
+    )
+    field_4: str | None = Field(
+        alias='破损件数',
+        default=None,
+    )
+    field_5: str | None = Field(
+        alias='受权件序号',
+        default=None,
+    )
+    field_6: str | None = Field(
+        alias='允许动作',
+        default=None,
+    )
+    field_7: str | None = Field(
+        alias='备注说明',
+        default=None,
+    )
+
+
+class DamageVerificationInput(Intake):
+    '质检员按代办授权核验受损件与签收异议，提交凭证并形成最终结论。'
+    field_1: str = Field(
+        alias='关联运单',
+        min_length=1,
+    )
+    field_2: str = Field(
+        alias='受损件序号',
+        min_length=1,
+    )
+    field_3: str = Field(
+        alias='核验结论',
+        min_length=1,
+    )
+    field_4: str | None = Field(
+        alias='证据摘要',
+        default=None,
+    )
+    field_5: str | None = Field(
+        alias='委托单号',
+        default=None,
+    )
+    field_6: str | None = Field(
+        alias='备注说明',
+        default=None,
+    )
+
+
 PAYLOADS = {
     'shipment': ShipmentInput,
     'carrier': CarrierInput,
@@ -672,4 +732,6 @@ PAYLOADS = {
     'return_goods': ReturnGoodsInput,
     'performance': PerformanceInput,
     'urge': UrgeInput,
+    'damage_delegation': DamageDelegationInput,
+    'damage_verification': DamageVerificationInput,
 }
